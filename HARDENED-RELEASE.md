@@ -68,3 +68,13 @@ Windows 工作流在最终原生 DLL 压缩完成后只生成一次 `FuFuPlugin.
 发布 `v1.7.2.2` 时必须使用同一次成功构建中的插件包、安装包和构建清单，
 并将 `FuFuPlugin-Bundle` 中的 `FuFuPlugin.zip` 作为独立 Release 附件上传。
 `Plugin-Build-Pins` 附件记录精确插件源码提交和摘要，可用于复核。
+
+## 原神 7.3 同步（2026-12-17）
+
+- 启动器同步上游 `c35b61a8d1e842d6f550e6637172164c9b95d1a8`，版本为 `1.7.3.0`。
+- 正式版和预览版均从 `FufuLauncher/FufuLauncher.UnlockerIsland` 的 `4955579d4a9e5211b694966e69f0dfd9bba8ed0c` 构建主插件及原生启动模块。下载包分别绑定 `v1.7.3.0` 和 `v1.7.3.0-preview`。
+- 轻量插件继续固定在 `v7.2.3`。ZIP 和 DLL 摘要校验只确认文件内容，游戏 7.3 的兼容性仍需实测。
+- 主窗口、快捷方式和管理员进程按当前模式校验主插件或轻量插件。缺失或校验失败时不自动加载其他 DLL。
+- 更新器继续验证加固版发布清单和安装包摘要。手动下载入口也指向加固版发布页。
+- 旧版加密 Cookie 迁移失败时保留文件。插件诊断仅在用户明确同意后发送。
+- Windows 工作流安装 .NET 10 SDK 和 .NET 8 SDK。主程序使用较新的 C# 编译器，目标框架仍是 .NET 8。两条工作流都会运行 `FufuLauncher.Tests` 和 `UpdateFufuLauncher.Tests`，再执行原有的打包与完整性检查。

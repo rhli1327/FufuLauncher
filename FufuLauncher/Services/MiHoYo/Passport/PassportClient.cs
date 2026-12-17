@@ -6,7 +6,7 @@ Licensed under the MIT License.
 using System.Text;
 using System.Text.Json;
 using FufuLauncher.Constants;
-using FufuLauncher.Constants.MiHoYo;
+using FufuLauncher.Models.MiHoYo.Identity;
 using FufuLauncher.Models.MiHoYo.Passport;
 using FufuLauncher.Services.MiHoYo.Networking;
 
@@ -16,12 +16,27 @@ public sealed class PassportClient
 {
     private const string AigisHeader = "X-Rpc-Aigis";
 
-    private static readonly HttpClient _httpClient = new(new HttpClientHandler { UseCookies = false })
+    private static readonly HttpClient SharedHttpClient = new(new HttpClientHandler { UseCookies = false })
     {
         Timeout = TimeSpan.FromSeconds(30),
     };
 
-    private readonly string _deviceId = Guid.NewGuid().ToString();
+    private readonly HttpClient _httpClient;
+    private readonly PassportTokenExchange _tokenExchange;
+    private readonly Func<CancellationToken, Task<DeviceIdentity>> _getDevice;
+
+    public PassportClient(AccountIdentityService identity) : this(SharedHttpClient, identity.GetDeviceAsync)
+    {
+    }
+
+    internal PassportClient(HttpClient httpClient, Func<CancellationToken, Task<DeviceIdentity>> getDevice)
+    {
+        _httpClient = httpClient;
+        _tokenExchange = new(httpClient);
+        _getDevice = getDevice;
+    }
+
+    internal Task<DeviceIdentity> GetDeviceAsync(CancellationToken token = default) => _getDevice(token);
 
     public async Task<(string? Aigis, PassportResponse<MobileCaptcha> Response)> CreateLoginCaptchaAsync(
         string mobile, string? aigis, CancellationToken token = default)
@@ -32,8 +47,8 @@ public sealed class PassportClient
             ["mobile"] = PassportRsaCrypto.EncryptCn(mobile),
         };
 
-        using var request =
-            CreateCnJsonRequest(HttpMethod.Post, ApiEndpoints.AccountCreateLoginCaptchaUrl, data, aigis);
+        using var request = CreateCnJsonRequest(HttpMethod.Post, ApiEndpoints.AccountCreateLoginCaptchaUrl, data,
+            aigis, await GetDeviceAsync(token).ConfigureAwait(false));
         using HttpResponseMessage response = await _httpClient.SendAsync(request, token).ConfigureAwait(false);
         PassportResponse<MobileCaptcha> body =
             await PassportHttpUtil.DeserializeAsync<MobileCaptcha>(response, token).ConfigureAwait(false);
@@ -51,8 +66,8 @@ public sealed class PassportClient
             ["mobile"] = PassportRsaCrypto.EncryptCn(mobile),
         };
 
-        using var request =
-            CreateCnJsonRequest(HttpMethod.Post, ApiEndpoints.AccountLoginByMobileCaptchaUrl, data, aigis);
+        using var request = CreateCnJsonRequest(HttpMethod.Post, ApiEndpoints.AccountLoginByMobileCaptchaUrl, data,
+            aigis, await GetDeviceAsync(token).ConfigureAwait(false));
         using HttpResponseMessage response = await _httpClient.SendAsync(request, token).ConfigureAwait(false);
         return await PassportHttpUtil.DeserializeAsync<LoginResult>(response, token).ConfigureAwait(false);
     }
@@ -60,61 +75,28 @@ public sealed class PassportClient
     public async Task<string> GetLTokenBySTokenAsync(string stoken, string mid, string aid,
         CancellationToken token = default)
     {
-        using var request =
-            CreateCnAuthRequest(ApiEndpoints.GetLTokenBySTokenUrl, $"mid={mid}; stoken={stoken}; stuid={aid}");
-        using HttpResponseMessage response = await _httpClient.SendAsync(request, token).ConfigureAwait(false);
-        PassportResponse<LTokenWrapper> body =
-            await PassportHttpUtil.DeserializeAsync<LTokenWrapper>(response, token).ConfigureAwait(false);
-        return body.IsSuccess ? body.Data?.LToken ?? string.Empty : string.Empty;
+        var device = await GetDeviceAsync(token).ConfigureAwait(false);
+        return await _tokenExchange.GetLTokenAsync(stoken, mid, aid, device, token).ConfigureAwait(false);
     }
 
     public async Task<string> GetCookieAccountInfoBySTokenAsync(string stoken, string mid, string aid,
         CancellationToken token = default)
     {
-        using var request = CreateCnAuthRequest(ApiEndpoints.GetCookieAccountInfoBySTokenUrl,
-            $"mid={mid}; stoken={stoken}; stuid={aid}");
-        using HttpResponseMessage response = await _httpClient.SendAsync(request, token).ConfigureAwait(false);
-        PassportResponse<UidCookieToken> body =
-            await PassportHttpUtil.DeserializeAsync<UidCookieToken>(response, token).ConfigureAwait(false);
-        return body.IsSuccess ? body.Data?.CookieToken ?? string.Empty : string.Empty;
+        var device = await GetDeviceAsync(token).ConfigureAwait(false);
+        return await _tokenExchange.GetCookieTokenAsync(stoken, mid, aid, device, token).ConfigureAwait(false);
     }
 
-    private HttpRequestMessage CreateCnJsonRequest(HttpMethod method, string url, Dictionary<string, string> data,
-        string? aigis)
+    internal Task<Dictionary<string, string>?> ExchangeWebCookiesAsync(string stoken, string mid, string aid,
+        DeviceIdentity device, CancellationToken token = default)
+        => _tokenExchange.ExchangeWebCookiesAsync(stoken, mid, aid, device, token);
+
+    private static HttpRequestMessage CreateCnJsonRequest(HttpMethod method, string url, Dictionary<string, string> data,
+        string? aigis, DeviceIdentity device)
     {
         string body = JsonSerializer.Serialize(data);
         var request = new HttpRequestMessage(method, url);
         request.Content = new StringContent(body, Encoding.UTF8, "application/json");
-        ApplyCnHeaders(request, body, aigis, cookie: null);
+        MiHoYoHeaderFactory.ApplyCnPassportHeaders(request, body, aigis, cookie: null, device);
         return request;
-    }
-
-    private HttpRequestMessage CreateCnAuthRequest(string url, string cookie)
-    {
-        var request = new HttpRequestMessage(HttpMethod.Get, url);
-        ApplyCnHeaders(request, body: string.Empty, aigis: null, cookie);
-        return request;
-    }
-
-    private void ApplyCnHeaders(HttpRequestMessage request, string body, string? aigis, string? cookie)
-    {
-        request.Headers.TryAddWithoutValidation(HeaderNames.UserAgent, UserAgents.WindowsBbs295);
-        request.Headers.TryAddWithoutValidation(HeaderNames.Accept, "application/json");
-        request.Headers.TryAddWithoutValidation("Accept-Language", "zh-cn");
-        if (!string.IsNullOrEmpty(cookie))
-        {
-            request.Headers.TryAddWithoutValidation(HeaderNames.Cookie, cookie);
-        }
-
-        request.Headers.TryAddWithoutValidation(HeaderNames.RpcAigis, aigis ?? string.Empty);
-        request.Headers.TryAddWithoutValidation(HeaderNames.RpcAppId, AppIds.Passport);
-        request.Headers.TryAddWithoutValidation(HeaderNames.RpcAppVersion, HeaderVersions.BbsCn295);
-        request.Headers.TryAddWithoutValidation(HeaderNames.RpcClientType, ClientTypes.AndroidApp);
-        request.Headers.TryAddWithoutValidation(HeaderNames.RpcDeviceId, _deviceId);
-        request.Headers.TryAddWithoutValidation(HeaderNames.RpcDeviceName, string.Empty);
-        request.Headers.TryAddWithoutValidation(HeaderNames.RpcGameBiz, GameBizValues.BbsCn);
-        request.Headers.TryAddWithoutValidation(HeaderNames.RpcSdkVersion, HeaderVersions.PassportSdkVersion);
-        request.Headers.TryAddWithoutValidation(HeaderNames.DS,
-            MiHoYoHeaderFactory.CalculateDsGen2(HeaderSalts.PassportProd, body));
     }
 }

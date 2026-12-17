@@ -14,7 +14,7 @@ using FufuLauncher.Updates;
 namespace Updater;
 public partial class MainWindow : Window
 {
-    private static readonly string AppVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.7.2.2";
+    private static readonly string AppVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.7.3.0";
     private static readonly HttpClient _httpClient = new(new HttpClientHandler())
     {
         Timeout = TimeSpan.FromSeconds(15)

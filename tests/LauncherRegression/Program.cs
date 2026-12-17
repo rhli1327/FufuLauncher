@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using FufuLauncher.Constants;
+using FufuLauncher.Helpers;
 using FufuLauncher.Services;
 
 // All fixtures live in this test executable's output, never in the application output.
@@ -56,9 +57,13 @@ var launcher = new LauncherService();
 if (args.Length != 0 && args[0] == "--packaged")
     Check(LauncherService.IsLauncherDllLoaded, "Windows can load the packaged native launcher with its final manifest");
 
-// This is the same resolution + validation used by Program.RunElevatedInjection.
-// The native GetDefaultDllPath export returns an empty string in upstream 1.7.0.0.
-string resolvedPath = isLiteDownload ? LauncherService.GetBundledLitePluginDllPath() : launcher.GetDefaultDllPath();
+string ResolveVerifiedPath() => PluginInjectionResolver.ResolvePrimaryDllPath(
+    Path.Combine(AppContext.BaseDirectory, "Plugins"), isLiteDownload,
+    path => LauncherService.IsAllowedPluginDllPath(path));
+
+string resolvedPath = ResolveVerifiedPath();
+Check(resolvedPath == (isLiteDownload ? LauncherService.GetBundledLitePluginDllPath() : launcher.GetDefaultDllPath()),
+    "Primary plugin selection agrees with the launcher's allowlisted paths");
 Check(resolvedPath == pluginPath, "Elevated launch resolves the bundled plugin without the native default-path export");
 Check(LauncherService.IsAllowedPluginDllPath(resolvedPath), args.Length != 0 && (args[0] == "--downloaded" || isLiteDownload)
     ? "Elevated launch accepts the verified download even with a different installed manifest"
@@ -84,7 +89,7 @@ try
     Check(!LauncherService.IsAllowedPluginDllPath(outsidePath), "Identical bytes outside the allowed plugin path remain rejected");
 
     File.AppendAllText(pluginPath, "tampered");
-    Check(!LauncherService.IsAllowedPluginDllPath(resolvedPath), "A modified plugin at the correct path remains rejected");
+    Check(string.IsNullOrEmpty(ResolveVerifiedPath()), "A modified plugin at the correct path remains rejected");
 
     File.WriteAllText(pluginPath, "Untrusted replacement plugin");
     File.WriteAllLines(manifestPath, ["", "", "", new string('0', 128)]);

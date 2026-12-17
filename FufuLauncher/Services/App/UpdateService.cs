@@ -82,15 +82,16 @@ public class UpdateService : IUpdateService
                 (stable == null || preview.Build.BuiltAtUtc > stable.Build.BuiltAtUtc) &&
                 ReleaseUpdateClient.HasUpdate(installed, preview.Build);
             result.Message = result.HasUpdate || result.HasPreviewUpdate
-                ? "发现新的加固版构建。" : "当前已是最新加固版构建。";
+                ? "UpdateService_NewVersionFound".GetLocalized() : "UpdateService_UpToDate".GetLocalized();
         }
         catch (OperationCanceledException)
         {
-            result.Message = "检查更新已取消或超时。";
+            result.Message = "UpdateService_CancelledOrTimeout".GetLocalized();
         }
         catch (Exception ex)
         {
-            result.Message = $"检查更新失败：{ex.Message}";
+            DebugLog.Info("UpdateService", $"[UpdateService] Probe failed: {ex.GetType().Name} - {ex.Message}");
+            result.Message = string.Format("UpdateService_CheckFailed_Format".GetLocalized(), ex.Message);
         }
         return result;
     }

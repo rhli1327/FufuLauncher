@@ -260,6 +260,11 @@ public sealed class PluginGameVersionGuard
         }
     }
 
+    public static string ResolveVerifiedPrimaryDllPath(bool isLightweightMode) =>
+        PluginInjectionResolver.ResolvePrimaryDllPath(
+            LightweightPluginService.PluginsDir, isLightweightMode,
+            path => LauncherService.IsAllowedPluginDllPath(path) && IsPluginUsable(path));
+
     public static bool IsPluginUsable(string? dllPath)
     {
         try

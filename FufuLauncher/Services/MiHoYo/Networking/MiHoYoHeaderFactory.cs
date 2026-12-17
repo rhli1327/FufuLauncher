@@ -6,11 +6,34 @@ Licensed under the MIT License.
 using System.Security.Cryptography;
 using System.Text;
 using FufuLauncher.Constants.MiHoYo;
+using FufuLauncher.Models.MiHoYo.Identity;
 
 namespace FufuLauncher.Services.MiHoYo.Networking;
 
 public static class MiHoYoHeaderFactory
 {
+    internal static void ApplyCnPassportHeaders(HttpRequestMessage request, string body, string? aigis, string? cookie,
+        DeviceIdentity device)
+    {
+        request.Headers.TryAddWithoutValidation(HeaderNames.UserAgent, UserAgents.WindowsBbs295);
+        request.Headers.TryAddWithoutValidation(HeaderNames.Accept, "application/json");
+        request.Headers.TryAddWithoutValidation("Accept-Language", "zh-cn");
+        if (!string.IsNullOrEmpty(cookie))
+        {
+            request.Headers.TryAddWithoutValidation(HeaderNames.Cookie, cookie);
+        }
+
+        request.Headers.TryAddWithoutValidation(HeaderNames.RpcAigis, aigis ?? string.Empty);
+        request.Headers.TryAddWithoutValidation(HeaderNames.RpcAppId, AppIds.Passport);
+        request.Headers.TryAddWithoutValidation(HeaderNames.RpcAppVersion, HeaderVersions.BbsCn295);
+        request.Headers.TryAddWithoutValidation(HeaderNames.RpcClientType, ClientTypes.AndroidApp);
+        ApplyDeviceIdentityHeaders(request, device, device.DeviceId);
+        request.Headers.TryAddWithoutValidation(HeaderNames.RpcGameBiz, GameBizValues.BbsCn);
+        request.Headers.TryAddWithoutValidation(HeaderNames.RpcSdkVersion, HeaderVersions.PassportSdkVersion);
+        request.Headers.TryAddWithoutValidation(HeaderNames.DS,
+            CalculateDsGen2(HeaderSalts.PassportProd, body));
+    }
+
     public static string CalculateDs1(string salt, string query = "", string body = "")
     {
         long t = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -86,6 +109,16 @@ public static class MiHoYoHeaderFactory
     public static void ApplyDeviceFpHeaders(HttpRequestMessage request, string userAgent = UserAgents.OkHttp)
     {
         request.Headers.UserAgent.ParseAdd(userAgent);
+    }
+
+    internal static void ApplyDeviceIdentityHeaders(HttpRequestMessage request, DeviceIdentity device, string deviceId)
+    {
+        request.Headers.Add(HeaderNames.RpcDeviceId, deviceId);
+        if (!string.IsNullOrEmpty(device.DeviceFp))
+            request.Headers.Add(HeaderNames.RpcDeviceFp, device.DeviceFp);
+        request.Headers.Add(HeaderNames.RpcDeviceName, Uri.EscapeDataString(device.DeviceName));
+        request.Headers.Add(HeaderNames.RpcDeviceModel, Uri.EscapeDataString(device.Model));
+        request.Headers.Add(HeaderNames.RpcSysVersion, device.SysVersion);
     }
 }
 

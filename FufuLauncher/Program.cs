@@ -10,7 +10,6 @@ using FufuLauncher.Services.CodeSigning;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
-using System.Text.Json;
 using FufuLauncher.Helpers;
 
 namespace FufuLauncher
@@ -26,30 +25,36 @@ namespace FufuLauncher
             if (args.Length >= 2 &&
                 string.Equals(args[0], "--backpack-elevated-inject", StringComparison.OrdinalIgnoreCase))
             {
+                InitializeSubprocessLanguage(args);
                 Environment.Exit(Services.Backpack.GameLaunchService.RunElevatedInjection(args[1]));
                 return;
             }
 
             if (args.Length >= 2 && string.Equals(args[0], "--yae-inject", StringComparison.OrdinalIgnoreCase))
             {
+                InitializeSubprocessLanguage(args);
                 Environment.Exit(Services.Yae.YaeAchievementReader.RunElevatedInjection(args[1]));
                 return;
             }
 
             if (TrustCertCli.IsTrustCertCommand(args))
             {
-                Environment.Exit(TrustCertCli.Run(args));
+                InitializeSubprocessLanguage(args);
+                Environment.Exit(TrustCertCli.Run(StripLanguageArgs(args)));
                 return;
             }
 
             if (TrustCertCli.IsTrustDiagCommand(args))
             {
-                Environment.Exit(TrustCertCli.RunDiagnostics(args));
+                InitializeSubprocessLanguage(args);
+                Environment.Exit(TrustCertCli.RunDiagnostics(StripLanguageArgs(args)));
                 return;
             }
 
             if (args.Length > 0 && string.Equals(args[0], "--elevated-inject", StringComparison.OrdinalIgnoreCase))
             {
+                AppPaths.EnsureDirectories();
+                InitializeSubprocessLanguage(args);
                 RunElevatedInjection(args);
                 return;
             }
@@ -98,8 +103,6 @@ namespace FufuLauncher
             var exitCode = 1;
             try
             {
-                AppPaths.EnsureDirectories();
-
                 if (args.Length < 2)
                 {
                     return;
@@ -114,7 +117,9 @@ namespace FufuLauncher
                 if (separatorIndex == -1 &&
                     TryParseLegacyElevatedInjection(args, out var legacyDllPath, out var legacyCommandLineArgs))
                 {
-                    dllPath = string.IsNullOrEmpty(legacyDllPath) ? ResolveInjectDllPath(launcher) : legacyDllPath;
+                    dllPath = string.IsNullOrEmpty(legacyDllPath)
+                        ? PluginGameVersionGuard.ResolveVerifiedPrimaryDllPath(ReadIsLightweightMode())
+                        : legacyDllPath;
                     commandLineArgs = legacyCommandLineArgs;
                 }
                 else
@@ -139,30 +144,24 @@ namespace FufuLauncher
                         return;
                     }
 
-                    dllPath = ResolveInjectDllPath(launcher);
-
-
-                    for (var i = 2; i < separatorIndex; i++)
-                    {
-                        if (string.Equals(args[i], "--preset", StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (i + 1 < separatorIndex)
-                            {
-                                ApplyPreset(args[++i], Path.GetDirectoryName(dllPath) ?? string.Empty);
-                            }
-                        }
-                    }
+                    dllPath = PluginGameVersionGuard.ResolveVerifiedPrimaryDllPath(ReadIsLightweightMode());
 
                     commandLineArgs = string.Join(" ", args
                         .Skip(separatorIndex + 1)
                         .Select(argument => GameLauncherService.QuoteArgument(argument)));
                 }
 
-                if (!LauncherService.IsAllowedPluginDllPath(dllPath))
+                if (!LauncherService.IsAllowedPluginDllPath(dllPath) || !PluginGameVersionGuard.IsPluginUsable(dllPath))
                 {
-                    ElevatedInjectionResultFile.Write("主插件路径或完整性校验失败，已拒绝注入。");
-                    MessageBox(IntPtr.Zero, "主插件路径或完整性校验失败，已拒绝注入。", "安全校验失败", 0x10);
+                    ElevatedInjectionResultFile.Write("主插件路径、版本或完整性校验失败，已拒绝注入。");
+                    MessageBox(IntPtr.Zero, "主插件路径、版本或完整性校验失败，已拒绝注入。", "安全校验失败", 0x10);
                     return;
+                }
+
+                for (var i = 2; i + 1 < separatorIndex; i++)
+                {
+                    if (string.Equals(args[i], "--preset", StringComparison.OrdinalIgnoreCase))
+                        ApplyPreset(args[++i], Path.GetDirectoryName(dllPath) ?? string.Empty);
                 }
 
                 try
@@ -227,75 +226,124 @@ namespace FufuLauncher
             return true;
         }
 
-        private static string ResolveInjectDllPath(LauncherService launcher)
+        private static bool ReadIsLightweightMode()
         {
-            var standard = launcher.GetDefaultDllPath();
-            if (LauncherService.IsAllowedPluginDllPath(standard) && PluginGameVersionGuard.IsPluginUsable(standard))
-                return standard;
-            var lite = LauncherService.GetBundledLitePluginDllPath();
-            return LauncherService.IsAllowedPluginDllPath(lite) && PluginGameVersionGuard.IsPluginUsable(lite)
-                ? lite : string.Empty;
-        }
-
-        private static string ResolvePluginConfigPath(string pluginDirectory)
-        {
-            if (string.IsNullOrEmpty(pluginDirectory) || !Directory.Exists(pluginDirectory))
+            try
             {
-                return Path.Combine(AppContext.BaseDirectory, "Plugins", LightweightPluginService.MainPluginFolderName,
-                    "config.ini");
+                var dbPath = AppPaths.LocalSettingsDb;
+                if (!File.Exists(dbPath))
+                {
+                    return false;
+                }
+
+                using var connection = new Microsoft.Data.Sqlite.SqliteConnection(
+                    new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+                    {
+                        DataSource = dbPath,
+                        Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly
+                    }.ToString());
+                connection.Open();
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = "SELECT \"Value\" FROM \"Settings\" WHERE \"Key\" = $key LIMIT 1;";
+                cmd.Parameters.AddWithValue("$key", LightweightPluginService.SettingKey);
+                if (cmd.ExecuteScalar() is string raw)
+                {
+                    return PluginInjectionResolver.ParseBoolSetting(raw);
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Info("Program", $"[Program] Failed to read lightweight mode setting: {ex.Message}");
             }
 
-            var lowerCaseConfig = Path.Combine(pluginDirectory, "config.ini");
-            if (File.Exists(lowerCaseConfig)) return lowerCaseConfig;
-
-            var upperCaseConfig = Path.Combine(pluginDirectory, LightweightPluginService.LitePluginConfigName);
-            if (File.Exists(upperCaseConfig)) return upperCaseConfig;
-
-            return lowerCaseConfig;
+            return false;
         }
 
         private static void ApplyPreset(string presetId, string pluginDirectory)
         {
+            var fallbackPresetsRoot = Path.Combine(AppPaths.RootDir, "Data", "PluginPresets");
+            var result = PluginInjectionResolver.TryApplyPreset(
+                presetId,
+                pluginDirectory,
+                LightweightPluginService.PluginsDir,
+                AppPaths.PluginPresetsDir,
+                fallbackPresetsRoot,
+                (iniPath, dict) =>
+                {
+                    var iniFile = new IniFile(iniPath);
+                    iniFile.UpdateMultiple(dict);
+                });
+
+            if (!result.Applied)
+            {
+                DebugLog.Info("Program", $"[Program] Preset '{presetId}' was not applied: {result.Reason}");
+            }
+        }
+
+        private static void InitializeSubprocessLanguage(string[] args)
+        {
             try
             {
-                var folder = string.IsNullOrWhiteSpace(pluginDirectory)
-                    ? LightweightPluginService.MainPluginFolderName
-                    : Path.GetFileName(Path.TrimEndingDirectorySeparator(pluginDirectory));
-                var presetsDir = PluginPresetStorage.GetDirectory(folder);
-                var includeLegacyMain = folder.Equals(LightweightPluginService.MainPluginFolderName,
-                    StringComparison.OrdinalIgnoreCase);
-                var presetFile = PluginPresetStorage.ReadPresets(presetsDir, includeLegacyMain)
-                    .FirstOrDefault(preset => preset.Id == presetId)?.FilePath;
-
-                if (!string.IsNullOrEmpty(presetFile) && File.Exists(presetFile))
+                for (var i = 0; i < args.Length - 1; i++)
                 {
-                    var content = File.ReadAllText(presetFile);
-                    using var doc = JsonDocument.Parse(content);
-
-                    if (doc.RootElement.TryGetProperty("ConfigData", out var configData))
+                    if (string.Equals(args[i], "--lang", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(args[i + 1]))
                     {
-                        var iniPath = ResolvePluginConfigPath(pluginDirectory);
-
-                        var iniFile = new IniFile(iniPath);
-                        var dict =
-                            JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(
-                                configData.GetRawText());
-
-                        if (dict != null)
+                        var candidate = args[i + 1].Trim();
+                        if (candidate.Length >= 2)
                         {
-                            dict.Remove("General");
-                            iniFile.UpdateMultiple(dict);
-
-                            var stateFile = Path.Combine(presetsDir, "active_state.json");
-                            var stateDict = new Dictionary<string, string> { { "ActiveId", presetId } };
-                            File.WriteAllText(stateFile, JsonSerializer.Serialize(stateDict));
+                            ResourceExtensions.SetLanguage(candidate);
+                            return;
                         }
                     }
                 }
+
+                var language = ViewModels.AppLanguage.Default;
+                var dbPath = AppPaths.LocalSettingsDb;
+                if (File.Exists(dbPath))
+                {
+                    using var connection = new Microsoft.Data.Sqlite.SqliteConnection(
+                        new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+                        {
+                            DataSource = dbPath,
+                            Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly
+                        }.ToString());
+                    connection.Open();
+                    using var cmd = connection.CreateCommand();
+                    cmd.CommandText = "SELECT \"Value\" FROM \"Settings\" WHERE \"Key\" = 'AppLanguage' LIMIT 1;";
+                    if (cmd.ExecuteScalar() is string raw)
+                    {
+                        var trimmed = raw.Trim().Trim('"');
+                        if (int.TryParse(trimmed, out var code))
+                        {
+                            language = (ViewModels.AppLanguage)code;
+                        }
+                    }
+                }
+
+                var culture = LanguagePreferenceResolver.Resolve(
+                    language,
+                    Windows.System.UserProfile.GlobalizationPreferences.Languages);
+                ResourceExtensions.SetLanguage(culture);
             }
             catch
             {
             }
+        }
+
+        private static string[] StripLanguageArgs(string[] args)
+        {
+            var filtered = new List<string>(args.Length);
+            for (var i = 0; i < args.Length; i++)
+            {
+                if (string.Equals(args[i], "--lang", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 < args.Length) i++;
+                    continue;
+                }
+                filtered.Add(args[i]);
+            }
+            return filtered.ToArray();
         }
     }
 }

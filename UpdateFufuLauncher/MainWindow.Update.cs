@@ -10,6 +10,7 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using Downloader;
 using FufuLauncher.Updates;
+using ModernWpf.Controls;
 
 namespace Updater;
 public partial class MainWindow
@@ -44,9 +45,20 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"更新初始化失败，请检查网络，或前往加固版发布页下载\nhttps://github.com/{ReleaseUpdateClient.Repository}/releases\n错误详情: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            LoadingPanel.Visibility = Visibility.Collapsed;
+            UpdateErrorDetailsBox.Text = ex.Message;
+            UpdateInitErrorDialog.Owner = this;
+            await UpdateInitErrorDialog.ShowAsync();
             Environment.Exit(1);
         }
+    }
+
+    private void CopyDownloadLink_Click(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    {
+        args.Cancel = true;
+        DownloadLinkBox.Focus();
+        DownloadLinkBox.SelectAll();
+        DownloadLinkBox.Copy();
     }
 
     private void ShowNoUpdate(string message, bool showRollback = false)

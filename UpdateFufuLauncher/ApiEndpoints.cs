@@ -12,16 +12,16 @@ public static class ApiEndpoints
 
     public const string GithubApiBase = "https://api.github.com";
     public const string GithubWebBase = "https://github.com";
-    public const string GithubRepository = "FufuLauncher/FufuLauncher";
+    public const string GithubRepository = FufuLauncher.Updates.ReleaseUpdateClient.Repository;
     public const string GithubTagsUrl = GithubApiBase + "/repos/" + GithubRepository + "/tags?per_page=100";
 
     public const string NodeBaseUrl = "https://fufu.668851.xyz";
     public const string NodeStatusUrl = NodeBaseUrl + "/api/status";
-    public const string R2BaseUrl = "https://r2.fu1.fun";
+    public const string NodeSwitchUrl = "https://fufu.skin/DownloadNode.json";
+    public const string R2BaseUrl = "https://cdn.fufu.skin";
 
     public const string TestFileUrl = "https://raw.githubusercontent.com/moodlehq/moodle-exttests/master/test.html";
-    public const string DownloadPageUrl = "https://wwaoi.lanzn.com/b00wnb99ef";
-    public const string DownloadPagePassword = "6hnh";
+    public const string DownloadPageUrl = GithubWebBase + "/" + GithubRepository + "/releases";
 
     public static string GetInstallerFileName(string version) => $"FufuLauncher_Setup_v{version}.exe";
 

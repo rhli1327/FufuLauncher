@@ -120,13 +120,13 @@ public partial class MainWindow
                 }
                 else if (e.Error != null)
                 {
-                    MessageBox.Show($"错误: {e.Error.Message}\n\n请选择其他节点继续下载\n或者去这里下载：https://wwaoi.lanzn.com/b00wnb99ef\n密码:6hnh", "失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    MessageBox.Show($"错误: {e.Error.Message}\n\n请选择其他节点继续下载\n或前往加固版发布页下载：{ApiEndpoints.DownloadPageUrl}", "失败", MessageBoxButton.OK, MessageBoxImage.Warning);
                     ResetToSelectionUI();
                 }
                 else
                 {
                     DownloadMainText.Text = "正在校验文件完整性";
-                    if (!VerifyFileSha256(savePath))
+                    if (!InstallerIntegrity.VerifyFileSha256(savePath, _expectedSha256))
                     {
                         try
                         {
